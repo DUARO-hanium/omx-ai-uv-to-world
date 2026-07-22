@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# ROS 2 / colcon
+build/
+install/
+log/
+
+# Editors and OS
+.vscode/
+.idea/
+*~
+.DS_Store
+
+# Local calibration and secrets
+*.env
+*.pem
+*.key
+camera_calibration/
