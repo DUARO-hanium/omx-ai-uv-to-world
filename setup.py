@@ -20,5 +20,10 @@ setup(
     maintainer_email='hero@example.com',
     description='Back-project RGB pixels onto a known plane in the world frame.',
     license='Apache-2.0',
-    entry_points={'console_scripts': ['uv_to_world_node = uv_to_world.node:main']},
+    entry_points={'console_scripts': [
+        'uv_to_world_node = uv_to_world.node:main',
+        'handeye_calibrator = uv_to_world.handeye_node:main',
+        'calibrated_tf_publisher = uv_to_world.calibrated_tf_node:main',
+        'generate_charuco_board = uv_to_world.generate_board:main',
+    ]},
 )

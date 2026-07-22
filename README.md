@@ -303,79 +303,161 @@ ros2 run tf2_tools view_frames
 URDF가 다른 이름을 사용하면 `config/uv_to_world.yaml`의 `target_frame`을
 그 이름으로 바꾼다.
 
-## 8. OMX base와 카메라 외부 파라미터 연결
+## 8. ChArUco eye-to-hand 외부 보정
 
-### 8.1 프레임 관계
-
-카메라 제조사 드라이버는 보통 다음 변환을 제공하지만, 일반 UVC 드라이버는
-제공하지 않을 수 있다.
-
-```text
-camera_link → camera_optical_frame
-```
-
-본 패키지의 `camera_to_omx_base.launch.py`는 아래 두 구간을 모두 발행한다.
+정밀 작업의 기본 경로다. 줄자나 각도계로 `x,y,z,roll,pitch,yaw`를 입력하지
+않는다. 외부 고정 카메라가 gripper에 단단히 고정된 ChArUco 보드를 여러 자세에서
+관측하고, 다음 두 변환을 같은 이미지 timestamp에서 자동 수집한다.
 
 ```text
-base_link → camera_link → camera_optical_frame
+TF2:     base_link → tool_frame
+영상 PnP: camera_optical_frame → charuco_board
 ```
 
-두 번째 구간에는 REP-103의 표준 camera body-to-optical 회전을 적용한다. 제조사
-드라이버가 이미 `camera_link → camera_optical_frame`을 발행한다면 중복 TF를
-만들지 말고 실행 인자 `publish_optical_tf:=false`를 사용한다. 같은 parent-child
-구간을 두 노드가 동시에 publish하면 TF가 흔들리므로 기존 TF를 먼저 확인한다.
+여러 상대운동의 `AX=XB`를 풀어 `base_link → camera_optical_frame`을 계산한다.
+보드가 tool에 정확히 어디에 달렸는지는 미리 측정하지 않아도 된다. 단, 보정 중
+보드가 tool에 대해 조금이라도 움직이면 모든 샘플을 다시 수집해야 한다.
+
+### 8.1 ChArUco 보드 생성 및 장착
 
 ```bash
-ros2 run tf2_ros tf2_echo base_link camera_link
-ros2 run tf2_ros tf2_echo camera_link camera_optical_frame
-```
-
-### 8.2 좌표축과 측정값
-
-ROS REP-103의 일반적인 로봇 body frame은 다음과 같다.
-
-- `+x`: 로봇 전방
-- `+y`: 로봇 왼쪽
-- `+z`: 위쪽
-
-카메라 optical frame은 `+x`가 영상 오른쪽, `+y`가 영상 아래쪽, `+z`가 렌즈
-전방이다. 이 차이는 카메라 드라이버의 `camera_link → optical frame` TF가
-처리해야 한다.
-
-카메라 광학 중심의 위치를 OMX `base_link` 원점에서 미터 단위로 측정한다.
-방향은 roll, pitch, yaw 라디안으로 기록한다. 단순 줄자 측정은 초기 시험에는
-쓸 수 있지만 정밀 pick 작업에는 eye-to-hand 보정을 권장한다.
-
-### 8.3 정적 TF 실행
-
-아래 수치는 **형식 설명용 예시**이며 실제 보정값이 아니다.
-
-```bash
-# [WSL 터미널 D]
 source /opt/ros/jazzy/setup.bash
 source ~/jazzy_ws/install/setup.bash
+cd ~/jazzy_ws
+ros2 run uv_to_world generate_charuco_board --output charuco_7x5.png
+```
 
-ros2 launch uv_to_world camera_to_omx_base.launch.py \
-  base_frame:=base_link \
-  camera_frame:=camera_link \
-  optical_frame:=camera_optical_frame \
-  x:=0.30 y:=0.00 z:=0.45 \
-  roll:=0.0 pitch:=0.6 yaw:=0.0
+생성 보드 사양은 다음과 같다.
+
+- `7 × 5` squares
+- square `25 mm`
+- marker `18 mm`
+- dictionary `DICT_5X5_100`
+- 실제 인쇄 크기 `175 × 125 mm`
+
+인쇄할 때 반드시 `100%` 또는 `Actual size`를 선택하고 `Fit to page`를 끈다.
+인쇄 후 서로 떨어진 여러 square를 캘리퍼스로 재어 실제 한 변이 25.0 mm인지
+확인한다. 종이를 평평한 알루미늄 복합판, 아크릴 또는 두꺼운 보드에 붙이고 OMX
+gripper/tool에 강하게 고정한다. 휘어진 종이나 손으로 들고 있는 보드는 사용하지
+않는다.
+
+다른 치수로 출력했다면 `config/handeye_calibration.yaml`의 `squares_x`,
+`squares_y`, `square_length`, `marker_length`, `dictionary`를 실제 보드와 정확히
+일치시켜야 한다.
+
+### 8.2 실제 OMX tool frame 설정
+
+TF 트리에서 보드를 운반하는 마지막 고정 링크를 확인한다.
+
+```bash
+ros2 run tf2_tools view_frames
+ros2 topic echo /tf_static --once
+```
+
+`config/handeye_calibration.yaml`에서 다음을 실제 OMX 프레임명으로 바꾼다.
+
+```yaml
+base_frame: base_link
+tool_frame: end_effector_link  # 반드시 실제 OMX 링크명으로 변경/확인
+camera_frame: camera_optical_frame
 ```
 
 확인:
 
 ```bash
-ros2 run tf2_ros tf2_echo base_link camera_link
+ros2 run tf2_ros tf2_echo base_link end_effector_link
+```
+
+로봇을 움직였을 때 이 TF가 관절 상태에 맞춰 변해야 한다.
+
+### 8.3 보정 노드 실행
+
+카메라 내부 보정, 카메라 드라이버, OMX bringup을 모두 실행한 상태에서:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/jazzy_ws/install/setup.bash
+ros2 launch uv_to_world handeye_calibration.launch.py
+```
+
+기본 입력은 `/camera/image_raw`이다. PnP가 `CameraInfo`의 왜곡 계수를 직접
+사용하므로 raw 영상이 맞다. UV→3D 실행 단계에서는 rectified 영상을 사용한다.
+
+### 8.4 샘플 수집
+
+보드가 카메라에 선명하게 보이는 자세로 OMX를 이동하고 완전히 정지시킨다.
+각 자세에서 다음을 한 번 실행한다.
+
+```bash
+ros2 service call /handeye_calibrator/capture std_srvs/srv/Trigger '{}'
+```
+
+성공 예:
+
+```text
+success=True
+message='Sample 1 captured; 20 corners, 0.31px reprojection error'
+```
+
+최소 15개, 권장 20~30개 자세를 수집한다. 좋은 자세 집합은 다음을 만족한다.
+
+- 화면 중앙과 네 방향에 보드가 나타남
+- 카메라와 가까운 자세 및 먼 자세가 섞임
+- tool의 roll, pitch, yaw가 모두 다양함
+- 보드 정면 자세만 반복하지 않음
+- 각 자세에서 로봇 진동과 모션이 완전히 멈춤
+- 보드 전체 또는 많은 ChArUco corner가 선명하게 검출됨
+
+노드는 재투영 오차가 1 px보다 크거나 직전 자세와 너무 비슷하거나 이미지/TF가
+오래됐으면 샘플을 거부한다. 같은 자세에서 횟수만 늘리는 것은 정확도에 도움이
+되지 않는다.
+
+잘못 수집했으면 전체 초기화한다.
+
+```bash
+ros2 service call /handeye_calibrator/reset std_srvs/srv/Trigger '{}'
+```
+
+### 8.5 계산과 자동 품질 판정
+
+```bash
+ros2 service call /handeye_calibrator/solve std_srvs/srv/Trigger '{}'
+```
+
+결과는 기본적으로 다음 파일에 저장된다.
+
+```text
+~/.ros/uv_to_world/eye_to_hand.yaml
+```
+
+기본 PASS 기준:
+
+- 고정된 tool-to-board 변환의 translation RMS ≤ `5 mm`
+- rotation RMS ≤ `1 degree`
+- 최소 15개 유효 샘플
+- 모든 translation 축과 충분한 rotation 다양성이 수학적으로 관측 가능함
+
+`quality=FAIL`이면 결과를 사용하지 않는다. 카메라 초점/노출, 보드 평탄도와
+고정 상태, 카메라 내부 보정, timestamp TF, 자세 다양성을 고친 뒤 reset하고
+다시 수집한다. 5 mm/1°는 자동 거부를 위한 상한이며, 실제 정밀 pick에서는
+별도 검증점 기준으로 더 엄격하게 판단한다.
+
+### 8.6 보정 결과 TF 발행
+
+PASS 결과만 다음 launch가 발행한다.
+
+```bash
+ros2 launch uv_to_world calibrated_camera_tf.launch.py
 ros2 run tf2_ros tf2_echo base_link camera_optical_frame
 ```
 
-두 번째 명령이 계속 출력되어야 한다. `camera_optical_frame`은 실제
-`/camera/camera_info.header.frame_id` 값으로 바꾼다.
+품질 판정이 FAIL인 YAML은 publisher가 의도적으로 거부한다. 카메라나 카메라
+브래킷, OMX base 위치가 움직였거나 카메라 해상도/초점 설정이 달라지면 보정을
+다시 수행한다.
 
-> 카메라가 로봇 손목에 장착된 eye-in-hand 구성이라면 static TF를
-> `base_link`에 직접 연결하지 않는다. URDF의 해당 손목 링크에서
-> `camera_link`로 고정 조인트를 추가해야 관절 운동에 따라 TF가 갱신된다.
+`camera_to_omx_base.launch.py`의 수동 6-DoF 입력은 빠른 배선 시험을 위한
+fallback으로만 남겨 두었다. 정밀 결과에는 사용하지 않는다. 수동 TF와 보정 TF를
+동시에 실행하면 안 된다.
 
 ## 9. 작업 평면 설정
 
@@ -464,15 +546,13 @@ ros2 run v4l2_camera v4l2_camera_node --ros-args \
 ros2 launch image_proc image_proc.launch.py namespace:=camera
 ```
 
-### 터미널 D: base-to-camera TF
+### 터미널 D: 보정된 base-to-camera TF
 
 ```bash
-ros2 launch uv_to_world camera_to_omx_base.launch.py \
-  base_frame:=base_link camera_frame:=camera_link \
-  optical_frame:=camera_optical_frame \
-  x:=<측정값> y:=<측정값> z:=<측정값> \
-  roll:=<측정값> pitch:=<측정값> yaw:=<측정값>
+ros2 launch uv_to_world calibrated_camera_tf.launch.py
 ```
+
+이 명령 전에 8절의 ChArUco eye-to-hand 보정을 한 번 완료해야 한다.
 
 ### 터미널 E: UV→3D 변환 노드
 
@@ -641,6 +721,18 @@ echo "$ROS_AUTOMATIC_DISCOVERY_RANGE"
 | `plane_normal` | `[0,0,1]` | target frame에서 평면 법선 |
 | `plane_offset` | `0.0` | 평면식의 offset |
 
+외부 보정 설정 `config/handeye_calibration.yaml`:
+
+| 파라미터 | 기본값 | 설명 |
+|---|---|---|
+| `base_frame` | `base_link` | OMX 기준 프레임 |
+| `tool_frame` | `end_effector_link` | 보드를 고정한 실제 OMX 링크 |
+| `camera_frame` | `camera_optical_frame` | 보정 결과의 camera child frame |
+| `minimum_samples` | `15` | solve에 필요한 최소 자세 수 |
+| `max_reprojection_error_px` | `1.0` | 개별 ChArUco PnP 허용 오차 |
+| `max_translation_rms_m` | `0.005` | 최종 translation RMS PASS 상한 |
+| `max_rotation_rms_deg` | `1.0` | 최종 rotation RMS PASS 상한 |
+
 ROS 인터페이스:
 
 | 방향 | 토픽 | 타입 |
@@ -648,6 +740,9 @@ ROS 인터페이스:
 | 구독 | `/camera/camera_info` | `sensor_msgs/msg/CameraInfo` |
 | 구독 | `/uv_point` | `geometry_msgs/msg/PointStamped` |
 | 발행 | `/world_point` | `geometry_msgs/msg/PointStamped` |
+| 서비스 | `/handeye_calibrator/capture` | `std_srvs/srv/Trigger` |
+| 서비스 | `/handeye_calibrator/solve` | `std_srvs/srv/Trigger` |
+| 서비스 | `/handeye_calibrator/reset` | `std_srvs/srv/Trigger` |
 
 ## 17. 공식 참고자료
 
@@ -661,17 +756,28 @@ ROS 인터페이스:
 - [ROS 2 단안 카메라 보정 튜토리얼](https://docs.ros.org/en/kilted/p/camera_calibration/doc/tutorial_mono.html)
 - [ROS 2 Jazzy TF2 Python listener](https://docs.ros.org/en/jazzy/Tutorials/Intermediate/Tf2/Writing-A-Tf2-Listener-Py.html)
 - [ROS 2 Jazzy tf2_ros Buffer API](https://docs.ros.org/en/jazzy/p/tf2_ros_py/tf2_ros.buffer.html)
+- [MoveIt Hand-Eye Calibration](https://moveit.github.io/moveit_tutorials/doc/hand_eye_calibration/hand_eye_calibration_tutorial.html)
+- [OpenCV ChArUco Detection and Pose](https://docs.opencv.org/master/df/d4a/tutorial_charuco_detection.html)
+- [OpenCV Hand-Eye Calibration API](https://docs.opencv.org/master/d9/d0c/group__calib3d.html)
 
 ## 18. 관련 소스 파일
 
 ```text
 uv_to_world/
+├── config/handeye_calibration.yaml
 ├── config/uv_to_world.yaml
+├── launch/calibrated_camera_tf.launch.py
+├── launch/handeye_calibration.launch.py
 ├── launch/camera_to_omx_base.launch.py
 ├── launch/uv_to_world.launch.py
+├── test/test_calibration_math.py
 ├── test/test_geometry.py
 └── uv_to_world/
+    ├── calibrated_tf_node.py
+    ├── calibration_math.py
+    ├── generate_board.py
     ├── geometry.py
+    ├── handeye_node.py
     └── node.py
 ```
 

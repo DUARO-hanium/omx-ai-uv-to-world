@@ -1,6 +1,6 @@
-import rclpy
 from geometry_msgs.msg import PointStamped
 from image_geometry import PinholeCameraModel
+import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo
