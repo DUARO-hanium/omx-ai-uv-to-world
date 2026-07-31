@@ -20,3 +20,14 @@ log/
 *.pem
 *.key
 camera_calibration/
+artifacts/local/
+*.bag
+*.db3
+*.mcap
+*.mp4
+*.tar
+*.tar.gz
+core
+core.*
+rosbag2_*/
+calibration_sessions/
