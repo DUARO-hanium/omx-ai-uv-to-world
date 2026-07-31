@@ -135,8 +135,11 @@ ros2 topic echo /camera1/camera_info --once --no-arr
 
 ## 4. 로봇 TF 실행
 
-좌표변환 runtime은 `link0` TF가 필요하다. follower bringup을 시작하되 자동
-teleoperation이나 calibration pose 수집은 실행하지 않는다.
+좌표변환 runtime은 bundle의 static `link0→camera1_optical_frame`을 직접
+발행한다. 따라서 UV→`link0` 계산 smoke test에는 follower hardware가 필수가
+아니다. 실제 로봇 모델/관절 TF도 함께 보거나 현장 좌표를 검증할 때만 아래
+follower bringup을 시작한다. 자동 teleoperation이나 calibration pose 수집은
+실행하지 않는다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash

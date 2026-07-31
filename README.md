@@ -8,6 +8,41 @@ pixel UV를 `link0`의 3D 점으로 변환하는 runtime**이다. 패키지 land
 영상에서 찾는 semantic detector 자체는 포함하지 않는다. 실제 측정 calibration
 bundle도 저장소에 포함하지 않는다.
 
+## Clone 후 최초 빌드
+
+Ubuntu 24.04와 ROS 2 Jazzy가 설치된 WSL에서 실행한다.
+
+```bash
+mkdir -p "$HOME/jazzy_ws/src"
+cd "$HOME/jazzy_ws/src"
+git clone \
+  https://github.com/DUARO-hanium/omx-ai-uv-to-world.git \
+  uv_to_world
+
+source /opt/ros/jazzy/setup.bash
+cd "$HOME/jazzy_ws"
+rosdep update
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --symlink-install --packages-select uv_to_world
+source "$HOME/jazzy_ws/install/setup.bash"
+colcon test --packages-select uv_to_world
+colcon test-result --verbose
+```
+
+GStreamer system plugin은 별도로 설치한다.
+
+```bash
+sudo apt-get install -y \
+  gstreamer1.0-tools \
+  gstreamer1.0-plugins-good \
+  gstreamer1.0-plugins-bad
+```
+
+실제 robot TF가 필요한 calibration 단계에는 별도
+[ROBOTIS OpenManipulator](https://github.com/ROBOTIS-GIT/open_manipulator)
+workspace가 필요하다. 이미 측정된 `link0→camera` bundle의 순수 UV→3D
+runtime은 로봇을 움직이지 않고도 시험할 수 있다.
+
 ## 운영 문서
 
 - 처음부터 USB 재연결·내부보정·hand-eye까지:
@@ -16,6 +51,8 @@ bundle도 저장소에 포함하지 않는다.
   [`docs/02_CALIBRATION_ARTIFACT_HANDOFF.md`](docs/02_CALIBRATION_ARTIFACT_HANDOFF.md)
 - 결과 bundle만 받아 좌표변환 실행:
   [`docs/03_RUNTIME_ONLY_GUIDE.md`](docs/03_RUNTIME_ONLY_GUIDE.md)
+- 별도 Zenoh/Cyclo 데이터 수집 운영:
+  [`omx-f-zenoh-data-collection`](https://github.com/DUARO-hanium/omx-f-zenoh-data-collection)
 
 상세 절차는 위 문서를 기준으로 한다. 이 README의 나머지 내용은 설계 개요다.
 
@@ -250,7 +287,9 @@ floor:   normal=[0,0,1], offset=0.35   # z=-0.35
 ## 9. 두 평면 projection 실행
 
 ```bash
-ros2 launch uv_to_world environment_projection.launch.py
+bundle="$HOME/.ros/uv_to_world/calibrations/<profile>"
+ros2 launch uv_to_world runtime_coordinate_transform.launch.py \
+  calibration_dir:="$bundle"
 ros2 node info /entrance_top_uv_to_point
 ros2 node info /bottom_contact_uv_to_point
 ```
